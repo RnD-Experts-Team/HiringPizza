@@ -35,6 +35,11 @@ Route::get('employees/separation-statuses/export/csv', [EmployeeWorkflowControll
 
 Route::get('employees/hiring-temp-bernard/export/csv', [EmployeeWorkflowController::class, 'exportHiringTempBernard'])->name('api.v1.employees.hiring-temp-bernard.export')->middleware(['throttle:service-secret', 'throttle:api-export', 'auth.secret.key']);
 
+// Service-to-service: weekly labor % + overtime for ALL stores (incentives
+// scorecard in the Data project). ?week_start=YYYY-MM-DD, must be a Tuesday.
+Route::get('v1/labor/weekly', [LaborController::class, 'weekly'])
+    ->name('api.v1.labor.weekly')->middleware(['throttle:service-secret', 'throttle:api-export', 'auth.secret.key']);
+
 Route::prefix('v1')->middleware(['throttle:api', 'auth.token.store'])->group(function (): void {
     Route::post('employee-metrics/import', [EmployeeMetricController::class, 'import'])
         ->name('api.v1.employee-metrics.import');

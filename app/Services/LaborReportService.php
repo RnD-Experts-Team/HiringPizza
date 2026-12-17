@@ -14,6 +14,7 @@ use App\Models\SeparationRequest;
 use App\Models\Store;
 use Carbon\CarbonImmutable;
 use Carbon\CarbonInterface;
+use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 
@@ -74,6 +75,99 @@ class LaborReportService
         ];
     }
 
+    /**
+     * Labor % and overtime for every store for one Tue–Mon business week, in
+     * one pass (used by the incentives scorecard via GET v1/labor/weekly).
+     *
+     * Same definitions as getLaborReport():
+     *  - labor_percent  = AVG of the imported `labor` column ×100
+     *                     (== labor.highlights.average_labor_percent)
+     *  - total_hours    = SUM of `total_hours` (== labor.highlights.total_hours)
+     *  - overtime_hours = Σ per employee of (weekly total_hours − 40) where > 40
+     *                     (== Σ overtime.over_40_hours[].overtime_hours)
+     *  - store          = employee's latest employee_stores row as of week end
+     *
+     * AVG is rebuilt from per-employee SUM/COUNT so it equals the row-level
+     * AVG the single-store report runs.
+     */
+    public function getWeeklyLaborForAllStores(CarbonInterface $weekStart): array
+    {
+        [$weekStart, $weekEnd] = $this->isoBusinessWeek(CarbonImmutable::parse($weekStart)->startOfDay());
+
+        $this->loadColumns();
+
+        $perEmployeeByStore = $this->weeklyEmployeeTotalsByStore($weekStart, $weekEnd);
+
+        $stores = Store::query()->orderBy('store_number')->get(['id', 'store_number']);
+
+        return [
+            'week_start' => $weekStart->toDateString(),
+            'week_end' => $weekEnd->toDateString(),
+            'stores' => $stores
+                ->map(fn (Store $store) => $this->summarizeStoreWeek(
+                    $store,
+                    $perEmployeeByStore->get((int) $store->id, collect())
+                ))
+                ->values()
+                ->all(),
+        ];
+    }
+
+    /**
+     * One row per (store, employee) with the employee's weekly hours and the
+     * SUM/COUNT of their `labor` values, keyed by store id.
+     */
+    private function weeklyEmployeeTotalsByStore(CarbonImmutable $weekStart, CarbonImmutable $weekEnd): Collection
+    {
+        $hoursColumnId = $this->columnsByKey->get('total_hours')?->id;
+        $laborColumnId = $this->columnsByKey->get('labor')?->id;
+
+        $columnIds = array_values(array_filter([$hoursColumnId, $laborColumnId]));
+
+        if ($columnIds === []) {
+            return collect();
+        }
+
+        // -1 never matches a column id, so a missing column just yields NULLs.
+        $hoursId = $hoursColumnId ?? -1;
+        $laborId = $laborColumnId ?? -1;
+
+        $query = DB::table('employee_metrics as em')
+            ->join('employee_metric_values as emv', 'emv.employee_metric_id', '=', 'em.id')
+            ->whereBetween('em.metric_date', [$weekStart->toDateString(), $weekEnd->toDateString()])
+            ->whereIn('emv.column_id', $columnIds);
+
+        return $this->joinStoreAssignmentAsOf($query, $weekEnd->toDateString())
+            ->select('es.store_id', 'em.employee_id')
+            ->selectRaw('SUM(CASE WHEN emv.column_id = ? THEN emv.value_numeric END) as hours', [$hoursId])
+            ->selectRaw('SUM(CASE WHEN emv.column_id = ? THEN emv.value_numeric END) as labor_sum', [$laborId])
+            ->selectRaw('COUNT(CASE WHEN emv.column_id = ? THEN emv.value_numeric END) as labor_count', [$laborId])
+            ->groupBy('es.store_id', 'em.employee_id')
+            ->get()
+            ->groupBy(fn ($row) => (int) $row->store_id);
+    }
+
+    private function summarizeStoreWeek(Store $store, Collection $employees): array
+    {
+        $hours = $employees
+            ->pluck('hours')
+            ->filter(fn ($h) => $h !== null)
+            ->map(fn ($h) => round((float) $h, 4));
+
+        $laborCount = (int) $employees->sum(fn ($row) => (int) $row->labor_count);
+        $laborAvg = $laborCount > 0
+            ? round((float) $employees->sum(fn ($row) => (float) $row->labor_sum) / $laborCount, 4)
+            : null;
+
+        return [
+            'store_number' => $store->store_number,
+            'labor_percent' => $this->laborPercent($laborAvg),
+            'overtime_hours' => round($hours->sum(fn (float $h) => $this->overtimeHours($h)), 2),
+            'total_hours' => round((float) $hours->sum(), 2),
+            'employees_with_hours' => $hours->filter(fn (float $h) => $h > 0)->count(),
+        ];
+    }
+
     // -------------------------------------------------------------------------
     // Overtime / high-hours flags
     // -------------------------------------------------------------------------
@@ -94,7 +188,7 @@ class LaborReportService
             ->filter(fn (array $row) => $row['total_hours'] !== null);
 
         $over40 = $withHours->filter(fn (array $row) => $row['total_hours'] > self::OVERTIME_HOURS_THRESHOLD)
-            ->map(fn (array $row) => $row + ['overtime_hours' => round($row['total_hours'] - self::OVERTIME_HOURS_THRESHOLD, 2)])
+            ->map(fn (array $row) => $row + ['overtime_hours' => $this->overtimeHours($row['total_hours'])])
             ->sortByDesc('total_hours')
             ->values();
 
@@ -429,7 +523,7 @@ class LaborReportService
             'average_gross_pay_per_employee' => ($totalGrossPay !== null && $activeCount > 0)
                 ? round($totalGrossPay / $activeCount, 2)
                 : null,
-            'average_labor_percent' => $labor !== null ? round($labor * 100, 2) : null,
+            'average_labor_percent' => $this->laborPercent($labor),
             'total_sales' => $get('sales', 'sum') !== null ? round($get('sales', 'sum'), 2) : null,
             'total_tips' => $get('total_tips', 'sum') !== null ? round($get('total_tips', 'sum'), 2) : null,
             'average_performance_score' => $get('performance_score', 'avg') !== null ? round($get('performance_score', 'avg'), 2) : null,
@@ -463,17 +557,7 @@ class LaborReportService
         }
 
         if ($storeId !== null) {
-            $latestStore = EmployeeStore::query()
-                ->select('employee_id', DB::raw('MAX(effective_date) as effective_date'))
-                ->whereDate('effective_date', '<=', $to)
-                ->groupBy('employee_id');
-
-            $query->joinSub($latestStore, 'latest_es', fn ($join) => $join->on('latest_es.employee_id', '=', 'em.employee_id'))
-                ->join('employee_stores as es', function ($join) {
-                    $join->on('es.employee_id', '=', 'latest_es.employee_id')
-                        ->on('es.effective_date', '=', 'latest_es.effective_date');
-                })
-                ->where('es.store_id', $storeId);
+            $this->joinStoreAssignmentAsOf($query, $to)->where('es.store_id', $storeId);
         }
 
         $rows = $query
@@ -508,6 +592,27 @@ class LaborReportService
         }
 
         return $result;
+    }
+
+    /**
+     * Attribute employee_metrics rows (aliased `em`) to a store the same way
+     * every labor figure here does: by the employee's latest employee_stores
+     * row effective on/before $asOf, aliased `es`. The store_number carried on
+     * the metric row itself is not used.
+     */
+    private function joinStoreAssignmentAsOf(Builder $query, string $asOf): Builder
+    {
+        $latestStore = EmployeeStore::query()
+            ->select('employee_id', DB::raw('MAX(effective_date) as effective_date'))
+            ->whereDate('effective_date', '<=', $asOf)
+            ->groupBy('employee_id');
+
+        return $query
+            ->joinSub($latestStore, 'latest_es', fn ($join) => $join->on('latest_es.employee_id', '=', 'em.employee_id'))
+            ->join('employee_stores as es', function ($join) {
+                $join->on('es.employee_id', '=', 'latest_es.employee_id')
+                    ->on('es.effective_date', '=', 'latest_es.effective_date');
+            });
     }
 
     /**
@@ -603,7 +708,7 @@ class LaborReportService
             'total_hours' => $metrics['total_hours']['sum'] ?? null,
             'average_hourly_pay' => $metrics['hourly_pay']['avg'] ?? null,
             'total_gross_pay' => $metrics['gross_pay']['sum'] ?? null,
-            'average_labor_percent' => $labor !== null ? round($labor * 100, 2) : null,
+            'average_labor_percent' => $this->laborPercent($labor),
             'total_sales' => $metrics['sales']['sum'] ?? null,
             'average_performance_score' => $metrics['performance_score']['avg'] ?? null,
         ];
@@ -690,17 +795,7 @@ class LaborReportService
 
     private function employeeIdsWithMetricActivity(Store $store, string $from, string $to): Collection
     {
-        $latestStore = EmployeeStore::query()
-            ->select('employee_id', DB::raw('MAX(effective_date) as effective_date'))
-            ->whereDate('effective_date', '<=', $to)
-            ->groupBy('employee_id');
-
-        return DB::table('employee_metrics as em')
-            ->joinSub($latestStore, 'latest_es', fn ($join) => $join->on('latest_es.employee_id', '=', 'em.employee_id'))
-            ->join('employee_stores as es', function ($join) {
-                $join->on('es.employee_id', '=', 'latest_es.employee_id')
-                    ->on('es.effective_date', '=', 'latest_es.effective_date');
-            })
+        return $this->joinStoreAssignmentAsOf(DB::table('employee_metrics as em'), $to)
             ->where('es.store_id', $store->id)
             ->whereBetween('em.metric_date', [$from, $to])
             ->distinct()
@@ -807,6 +902,20 @@ class LaborReportService
     // -------------------------------------------------------------------------
     // Small utilities
     // -------------------------------------------------------------------------
+
+    /** Hours above the weekly overtime threshold (0 when at or under it). */
+    private function overtimeHours(float $totalHours): float
+    {
+        return $totalHours > self::OVERTIME_HOURS_THRESHOLD
+            ? round($totalHours - self::OVERTIME_HOURS_THRESHOLD, 2)
+            : 0.0;
+    }
+
+    /** The imported `labor` column is a fraction (0.234); reports show a percent. */
+    private function laborPercent(?float $laborFraction): ?float
+    {
+        return $laborFraction !== null ? round($laborFraction * 100, 2) : null;
+    }
 
     private function loadColumns(): void
     {
