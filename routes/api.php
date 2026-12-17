@@ -42,6 +42,11 @@ Route::get('employees/hire-hours/export/csv', [EmployeeWorkflowController::class
 
 Route::get('employees/hiring-temp-bernard/export/csv', [EmployeeWorkflowController::class, 'exportHiringTempBernard'])->name('api.v1.employees.hiring-temp-bernard.export')->middleware(['throttle:service-secret', 'throttle:api-export', 'auth.secret.key']);
 
+// Service-to-service: weekly labor % + overtime for ALL stores (incentives
+// scorecard in the Data project). ?week_start=YYYY-MM-DD, must be a Tuesday.
+Route::get('v1/labor/weekly', [LaborController::class, 'weekly'])
+    ->name('api.v1.labor.weekly')->middleware(['throttle:service-secret', 'throttle:api-export', 'auth.secret.key']);
+
 // The report dataset contract, the same in every service: the catalog, and one
 // literal query route per dataset (never a {key} parameter), so each dataset
 // has its own pizzasys auth rule. At the API root, outside v1. The body's

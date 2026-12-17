@@ -173,6 +173,46 @@ class LaborReportService
         ];
     }
 
+    /**
+     * Labor % and overtime for every store for one Tue–Mon business week
+     * (GET v1/labor/weekly, the Data project's incentives scorecard).
+     *
+     * Built on getRangeReport(), so labor % and total hours are the same
+     * numbers the Labor report shows. Overtime is Σ per employee of
+     * (weekly hours − 40) where over 40, as in the report's over_40 list.
+     */
+    public function getWeeklyLaborForAllStores(CarbonInterface $weekStart): array
+    {
+        [$from, $to] = $this->isoBusinessWeek(CarbonImmutable::parse($weekStart)->startOfDay());
+
+        $stores = Store::query()->orderBy('store_number')->get(['id', 'store_number']);
+        $report = $this->getRangeReport($stores, $from->toDateString(), $to->toDateString());
+
+        $hours = $this->metricStats(
+            $stores->pluck('id')->all(),
+            [$this->window(0, $from, $to, $to)],
+            $this->resolveColumnIds(['total_hours']),
+            byEmployee: true,
+        )->groupBy(fn (object $row) => (int) $row->store_id);
+
+        return [
+            'week_start' => $from->toDateString(),
+            'week_end' => $to->toDateString(),
+            'stores' => $stores->map(function (Store $store) use ($report, $hours) {
+                $employees = $hours->get((int) $store->id, collect())->map(fn (object $row) => (float) $row->sum_value);
+                $highlights = $report['by_store']->{$store->store_number}['labor']['highlights'] ?? [];
+
+                return [
+                    'store_number' => $store->store_number,
+                    'labor_percent' => $highlights['average_labor_percent'] ?? null,
+                    'overtime_hours' => round($employees->sum(fn (float $h) => max(0, $h - self::OVERTIME_HOURS_THRESHOLD)), 2),
+                    'total_hours' => round((float) ($highlights['total_hours'] ?? 0), 2),
+                    'employees_with_hours' => $employees->filter(fn (float $h) => $h > 0)->count(),
+                ];
+            })->values()->all(),
+        ];
+    }
+
     // -------------------------------------------------------------------------
     // Assembly
     // -------------------------------------------------------------------------
