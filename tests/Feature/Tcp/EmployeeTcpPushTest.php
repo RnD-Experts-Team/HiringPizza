@@ -185,6 +185,57 @@ class EmployeeTcpPushTest extends TestCase
         $this->assertSame(0, Employee::count());
     }
 
+    public function test_network_id_is_the_employee_id_plus_the_account_suffix(): void
+    {
+        $employee = app(EmployeeWorkflowService::class)->create($this->store, $this->payload());
+
+        $remote = array_values($this->tcp->employees)[0];
+        $this->assertSame((9000000 + $employee->id * 100) . '@lce03795', $remote['networkId']);
+    }
+
+    public function test_network_id_follows_the_retried_employee_id_candidate(): void
+    {
+        config(['tcp.writes_enabled' => false]);
+        $employee = app(EmployeeWorkflowService::class)->create($this->store, $this->payload());
+
+        $base = app(\App\Services\Tcp\TcpEmployeeMapper::class)->candidateEmployeeId($employee);
+        $this->tcp->seed((string) $base);
+
+        config(['tcp.writes_enabled' => true]);
+        app(\App\Services\Tcp\TcpEmployeeSyncService::class)->upsert($employee, $this->store);
+
+        $this->assertSame(($base + 1) . '@lce03795', $this->tcp->employees[(string) ($base + 1)]['networkId']);
+    }
+
+    public function test_network_id_is_not_sent_when_tcp_assigns_the_employee_id(): void
+    {
+        config(['tcp.assign_employee_id' => false]);
+
+        app(EmployeeWorkflowService::class)->create($this->store, $this->payload());
+
+        $this->assertArrayNotHasKey('networkId', array_values($this->tcp->employees)[0]);
+    }
+
+    public function test_network_id_is_not_sent_when_the_suffix_is_blank(): void
+    {
+        config(['tcp.network_id_suffix' => '']);
+
+        app(EmployeeWorkflowService::class)->create($this->store, $this->payload());
+
+        $this->assertArrayNotHasKey('networkId', array_values($this->tcp->employees)[0]);
+    }
+
+    public function test_network_id_is_not_sent_on_update(): void
+    {
+        $employee = app(EmployeeWorkflowService::class)->create($this->store, $this->payload());
+        $employee->load(['statusHistories', 'contacts', 'addresses', 'positions.position']);
+
+        $payload = app(\App\Services\Tcp\TcpEmployeeMapper::class)
+            ->toPayload($employee, $this->store, forCreate: false);
+
+        $this->assertArrayNotHasKey('networkId', $payload);
+    }
+
     public function test_a_phone_contact_is_sent_as_cell_not_phone(): void
     {
         app(EmployeeWorkflowService::class)->create($this->store, $this->payload([
@@ -401,6 +452,149 @@ class EmployeeTcpPushTest extends TestCase
             ->existingTcpId($employee));
     }
 
+    public function test_the_paychex_id_is_sent_as_the_export_code_on_create(): void
+    {
+        $employee = app(EmployeeWorkflowService::class)->create($this->store, $this->payload([
+            'employee_ids' => [['id_type_id' => $this->paychexTypeId(), 'id_value' => '00412']],
+        ]));
+
+        $remote = array_values($this->tcp->employees)[0];
+
+        $this->assertSame('00412', $remote['exportCode']);
+        $this->assertNotSame((string) $employee->id, $remote['exportCode']);
+    }
+
+    public function test_adding_a_paychex_id_on_edit_updates_the_export_code(): void
+    {
+        $employee = app(EmployeeWorkflowService::class)->create($this->store, $this->payload());
+        $remoteId = (string) array_key_first($this->tcp->employees);
+        $this->assertSame((string) $employee->id, $this->tcp->employees[$remoteId]['exportCode']);
+
+        EmployeeId::query()->create(['employee_id' => $employee->id, 'id_type_id' => $this->paychexTypeId(), 'id_value' => '00412']);
+
+        app(\App\Services\Tcp\TcpEmployeeSyncService::class)->upsert($employee->fresh(), $this->store);
+
+        $this->assertCount(1, $this->tcp->employees);
+        $this->assertSame('00412', $this->tcp->employees[$remoteId]['exportCode']);
+    }
+
+    public function test_an_edit_without_a_paychex_id_leaves_the_export_code_alone(): void
+    {
+        $employee = app(EmployeeWorkflowService::class)->create($this->store, $this->payload());
+        $employee->load(['statusHistories', 'contacts', 'addresses', 'positions.position', 'ids.idType']);
+
+        $payload = app(\App\Services\Tcp\TcpEmployeeMapper::class)
+            ->toPayload($employee, $this->store, forCreate: false);
+
+        $this->assertArrayNotHasKey('exportCode', $payload);
+    }
+
+    public function test_a_retried_push_adopts_a_record_found_by_paychex_export_code(): void
+    {
+        config(['tcp.writes_enabled' => false]);
+        $employee = app(EmployeeWorkflowService::class)->create($this->store, $this->payload([
+            'employee_ids' => [['id_type_id' => $this->paychexTypeId(), 'id_value' => '00412']],
+        ]));
+
+        $this->tcp->seed('9004321', ['exportCode' => '00412']);
+
+        config(['tcp.writes_enabled' => true]);
+        $tcpId = app(\App\Services\Tcp\TcpEmployeeSyncService::class)->upsert($employee, $this->store);
+
+        $this->assertSame('9004321', $tcpId);
+        $this->assertCount(1, $this->tcp->employees);
+    }
+
+    public function test_a_record_linked_to_another_employee_is_never_adopted_by_export_code(): void
+    {
+        // Paychex ids and our ids are both small numbers: this employee's
+        // Paychex ID equals another employee's own id, whose TCP record still
+        // carries that id as its exportCode.
+        $other = app(EmployeeWorkflowService::class)->create($this->store, $this->payload(['first_name' => 'Luca']));
+        $otherRemoteId = (string) array_key_first($this->tcp->employees);
+
+        $employee = app(EmployeeWorkflowService::class)->create($this->store, $this->payload([
+            'employee_ids' => [['id_type_id' => $this->paychexTypeId(), 'id_value' => (string) $other->id]],
+        ]));
+
+        $this->assertCount(2, $this->tcp->employees);
+        $this->assertNotSame($otherRemoteId, app(\App\Services\Tcp\TcpEmployeeSyncService::class)->existingTcpId($employee));
+        $this->assertSame('Luca', $this->tcp->employees[$otherRemoteId]['firstName']);
+    }
+
+    public function test_the_current_position_and_status_are_the_latest_not_the_first(): void
+    {
+        // Promoted from Crew Member to Manager, then terminated: TCP must get
+        // the Manager job code and a termination date, not the first rows.
+        $employee = app(EmployeeWorkflowService::class)->create($this->store, $this->payload([
+            'positions' => [
+                ['position_id' => $this->positionId('Crew Member'), 'effective_date' => '2026-01-15'],
+                ['position_id' => $this->positionId('Manager'), 'effective_date' => '2026-02-01'],
+            ],
+            'status_history' => [
+                ['status' => 'hired', 'effective_date' => '2026-01-15'],
+                ['status' => 'terminated', 'effective_date' => '2026-03-01'],
+            ],
+        ]));
+
+        $remote = array_values($this->tcp->employees)[0];
+
+        $this->assertSame(37950103, $remote['defaultJobCode']);
+        $this->assertSame('2026-03-01', $remote['terminationDate']);
+        $this->assertSame('2026-01-15', $remote['hireDate']);
+    }
+
+    public function test_completing_a_separation_sends_the_termination_date_to_tcp(): void
+    {
+        // The dashboard's terminate/resign flow. TCP only learns someone left
+        // through terminationDate; without it the update succeeds silently
+        // and they stay clockable.
+        $employee = app(EmployeeWorkflowService::class)->create($this->store, $this->payload());
+        $tcpId = app(\App\Services\Tcp\TcpEmployeeSyncService::class)->existingTcpId($employee);
+        $this->assertArrayNotHasKey('terminationDate', $this->tcp->employees[$tcpId]);
+
+        $user = \App\Models\User::query()->create(['id' => 9, 'name' => 'Dana', 'email' => 'dana@example.com']);
+        $this->actingAs($user);
+
+        $separation = \App\Models\SeparationRequest::query()->create([
+            'store_id' => $this->store->id,
+            'user_id' => $user->id,
+            'employee_id' => $employee->id,
+            'separation_type' => 'resignation',
+            'final_working_day' => '2026-11-10',
+        ]);
+
+        app(\App\Services\SeparationRequestWorkflowService::class)
+            ->makeDecision($separation, ['decision' => 'completed']);
+
+        $this->assertSame('2026-11-10', $this->tcp->employees[$tcpId]['terminationDate']);
+    }
+
+    public function test_current_status_is_the_latest_effective_date_whatever_the_row_order(): void
+    {
+        $mapper = app(\App\Services\Tcp\TcpEmployeeMapper::class);
+        $row = fn (int $id, string $status, string $date) => (new \App\Models\EmployeeStatusHistory())
+            ->forceFill(['id' => $id, 'status' => $status, 'effective_date' => $date]);
+
+        foreach ([
+            [$row(1, 'hired', '2026-01-15'), $row(2, 'terminated', '2026-03-01'), $row(3, 'rehired', '2026-05-01')],
+            [$row(3, 'rehired', '2026-05-01'), $row(1, 'hired', '2026-01-15'), $row(2, 'terminated', '2026-03-01')],
+            [$row(2, 'terminated', '2026-03-01'), $row(3, 'rehired', '2026-05-01'), $row(1, 'hired', '2026-01-15')],
+            // Same date: the higher id wins.
+            [$row(5, 'rehired', '2026-05-01'), $row(4, 'terminated', '2026-05-01')],
+        ] as $rows) {
+            $employee = (new Employee())->setRelation('statusHistories', collect($rows));
+
+            $this->assertSame('rehired', $mapper->currentStatus($employee));
+            $this->assertTrue($mapper->isActive($employee));
+        }
+
+        $employee = (new Employee())->setRelation('statusHistories', collect([
+            $row(2, 'terminated', '2026-03-01'), $row(1, 'hired', '2026-01-15'),
+        ]));
+        $this->assertFalse($mapper->isActive($employee));
+    }
+
     public function test_writes_are_refused_while_the_flag_is_off(): void
     {
         // Nothing is pushed, and the employee is still created locally — this
@@ -509,6 +703,11 @@ class EmployeeTcpPushTest extends TestCase
         }
 
         $this->assertSame(0, Employee::count());
+    }
+
+    private function paychexTypeId(): int
+    {
+        return IdType::query()->firstOrCreate(['label' => ExternalIdType::PAYCHEX])->id;
     }
 
     private function positionId(string $label): int

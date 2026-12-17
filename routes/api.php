@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\Api\ReportDatasetController;
 use App\Http\Controllers\Api\V1\EmployeeWorkflowController;
 use App\Http\Controllers\Api\V1\EmployeeMetricController;
 use App\Http\Controllers\Api\V1\LaborController;
@@ -10,6 +11,7 @@ use App\Http\Controllers\Api\V1\ManagerDashboardController;
 use App\Http\Controllers\Api\V1\ShirtCatalogController;
 use App\Http\Controllers\Api\V1\ShirtMilestoneController;
 use App\Http\Controllers\Api\V1\WorkflowRequestController;
+use App\Reports\ReportDatasets;
 use Illuminate\Support\Facades\Route;
 
 /*
@@ -33,12 +35,27 @@ Route::get('employees/tenure/export/csv', [EmployeeWorkflowController::class, 'e
 Route::get('employees/separation-statuses/export/csv', [EmployeeWorkflowController::class, 'exportSeparationStatusHistory'])
     ->name('api.v1.employees.separation-statuses.export')->middleware(['throttle:service-secret', 'throttle:api-export', 'auth.secret.key']);
 
+// Every hire (hired/rehired entry) with phone, avg weekly hours over the first 8
+// weeks and latest hours. Optional: store_number, from, to (the hire date range).
+Route::get('employees/hire-hours/export/csv', [EmployeeWorkflowController::class, 'exportHireHours'])
+    ->name('api.v1.employees.hire-hours.export')->middleware(['throttle:service-secret', 'throttle:api-export', 'auth.secret.key']);
+
 Route::get('employees/hiring-temp-bernard/export/csv', [EmployeeWorkflowController::class, 'exportHiringTempBernard'])->name('api.v1.employees.hiring-temp-bernard.export')->middleware(['throttle:service-secret', 'throttle:api-export', 'auth.secret.key']);
 
 // Service-to-service: weekly labor % + overtime for ALL stores (incentives
 // scorecard in the Data project). ?week_start=YYYY-MM-DD, must be a Tuesday.
 Route::get('v1/labor/weekly', [LaborController::class, 'weekly'])
     ->name('api.v1.labor.weekly')->middleware(['throttle:service-secret', 'throttle:api-export', 'auth.secret.key']);
+
+// The report dataset contract, the same in every service: the catalog, and one
+// literal query route per dataset (never a {key} parameter), so each dataset
+// has its own pizzasys auth rule. At the API root, outside v1. The body's
+// `stores` are store codes. Dataset queries sit on the heavy tier.
+Route::get('report-datasets', [ReportDatasetController::class, 'catalog'])->middleware(['throttle:api', 'auth.token.store']);
+foreach (ReportDatasets::DATASETS as $dataset) {
+    Route::post('report-datasets/'.$dataset::KEY.'/query', [ReportDatasetController::class, 'query'])
+        ->defaults('dataset', $dataset::KEY)->middleware(['throttle:api', 'throttle:api-heavy', 'auth.token.store']);
+}
 
 Route::prefix('v1')->middleware(['throttle:api', 'auth.token.store'])->group(function (): void {
     Route::post('employee-metrics/import', [EmployeeMetricController::class, 'import'])
@@ -53,10 +70,17 @@ Route::prefix('v1')->middleware(['throttle:api', 'auth.token.store'])->group(fun
     Route::put('reference-catalog', [ReferenceCatalogController::class, 'sync'])
         ->name('api.v1.reference-catalog.sync');
 
-    // Multi-store date-range report: stores[] query param (or stores[]=all), start_date, end_date.
-    Route::get('reports', [ManagerDashboardController::class, 'reportsMultiStore'])
+    // Labor report for any stores over any inclusive range (Business Reports):
+    // stores[] query param (store numbers, or stores[]=all), start_date, end_date.
+    // Literal path, so it must stay above reports/{store}/{date}.
+    Route::get('reports/labor', [LaborController::class, 'range'])
         ->middleware('throttle:api-heavy-multi')
-        ->name('api.v1.reports.multi');
+        ->name('api.v1.reports.labor');
+
+    // Total payroll per store and week (payroll weeks model) — Business Reports'
+    // final labor. Literal path, so it must stay above reports/{store}/{date}.
+    Route::get('reports/payroll-weeks', [LaborController::class, 'payrollWeeks'])
+        ->name('api.v1.reports.payroll-weeks');
 
     // Combined manager-dashboard page report (one call instead of three).
     Route::get('reports/{store}/{date}', [ManagerDashboardController::class, 'reports'])
