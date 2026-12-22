@@ -30,6 +30,18 @@ class Employee extends Model
         return $this->hasMany(EmployeeStatusHistory::class);
     }
 
+    /**
+     * The current status: highest effective_date, then highest id — the same
+     * "latest" rule as EmployeeQueryService::constrainToLatestEffective().
+     */
+    public function latestStatus(): HasOne
+    {
+        return $this->hasOne(EmployeeStatusHistory::class)->ofMany([
+            'effective_date' => 'max',
+            'id' => 'max',
+        ]);
+    }
+
     public function payHistories(): HasMany
     {
         return $this->hasMany(EmployeePayHistory::class);

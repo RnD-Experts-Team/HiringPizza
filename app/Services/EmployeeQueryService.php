@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\Employee;
+use App\Models\EmployeeStatusHistory;
 use App\Models\Store;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Database\Eloquent\Builder;
@@ -12,7 +13,8 @@ class EmployeeQueryService
 {
     public function indexGlobal(array $storeIds, array $filters): LengthAwarePaginator
     {
-        $query = Employee::query()->with('latestStore.store');
+        $query = Employee::query()->with(['latestStore.store', 'latestStatus.store']);
+        $this->addPreviousStatusSelect($query);
 
         if (!empty($storeIds)) {
             $query->whereHas('stores', function (Builder $q) use ($storeIds) {
@@ -36,10 +38,12 @@ class EmployeeQueryService
     public function index(Store $store, array $filters): LengthAwarePaginator
     {
         $query = Employee::query()
+            ->with(['latestStatus.store'])
             ->whereHas('stores', function (Builder $q) use ($store) {
                 $q->where('store_id', $store->id);
                 $this->constrainToLatestEffective($q, 'employee_stores');
             });
+        $this->addPreviousStatusSelect($query);
 
         $this->applyFilters($query, $filters);
         $this->applySorting($query, $filters);
@@ -175,6 +179,42 @@ class EmployeeQueryService
         }
     }
 
+    /**
+     * The status before the current one (second-latest by effective_date, id),
+     * so the list can show "Hired → Terminated". Null when there is only one.
+     */
+    private function addPreviousStatusSelect(Builder $query): void
+    {
+        $previous = fn (string $column) => EmployeeStatusHistory::query()
+            ->select($column)
+            ->whereColumn('employee_status_histories.employee_id', 'employees.id')
+            ->orderByDesc('effective_date')
+            ->orderByDesc('id')
+            ->offset(1)
+            ->limit(1);
+
+        $query->select('employees.*')->addSelect([
+            'previous_status' => $previous('status'),
+            'previous_status_date' => $previous('effective_date'),
+        ]);
+    }
+
+    /**
+     * Sort by the effective_date of the current status (same "latest" rule).
+     */
+    private function orderByLatestStatusDate(Builder $query, string $sortDir): void
+    {
+        $query->orderBy(
+            EmployeeStatusHistory::query()
+                ->select('effective_date')
+                ->whereColumn('employee_status_histories.employee_id', 'employees.id')
+                ->orderByDesc('effective_date')
+                ->orderByDesc('id')
+                ->limit(1),
+            $sortDir
+        )->orderBy('employees.id', $sortDir);
+    }
+
     private function constrainToLatestEffective(Builder $query, string $table, string $employeeKey = 'employee_id'): void
     {
         $query->whereRaw(
@@ -186,6 +226,12 @@ class EmployeeQueryService
     {
         $sortBy = $filters['sort_by'] ?? 'id';
         $sortDir = strtolower($filters['sort_dir'] ?? 'desc') === 'asc' ? 'asc' : 'desc';
+
+        if ($sortBy === 'status_date') {
+            $this->orderByLatestStatusDate($query, $sortDir);
+
+            return;
+        }
 
         $allowed = [
             'id',
