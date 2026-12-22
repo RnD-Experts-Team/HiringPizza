@@ -56,7 +56,7 @@ class EmployeeIndexRequest extends FormRequest
             'updated_from' => ['sometimes', 'date'],
             'updated_to' => ['sometimes', 'date'],
 
-            'sort_by' => ['sometimes', Rule::in(['id', 'first_name', 'last_name', 'created_at', 'updated_at', 'employment_type', 'gender'])],
+            'sort_by' => ['sometimes', Rule::in(['id', 'first_name', 'last_name', 'created_at', 'updated_at', 'employment_type', 'gender', 'status_date'])],
             'sort_dir' => ['sometimes', Rule::in(['asc', 'desc', 'ASC', 'DESC'])],
             'per_page' => ['sometimes', 'integer', 'min:1', 'max:100'],
             'page' => ['sometimes', 'integer', 'min:1'],
