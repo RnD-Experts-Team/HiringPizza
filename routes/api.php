@@ -11,6 +11,7 @@ use App\Http\Controllers\Api\V1\ManagerDashboardController;
 use App\Http\Controllers\Api\V1\ShirtCatalogController;
 use App\Http\Controllers\Api\V1\ShirtMilestoneController;
 use App\Http\Controllers\Api\V1\WorkflowRequestController;
+use App\Http\Controllers\Api\V1\WorkflowRequestExportController;
 use App\Reports\ReportDatasets;
 use Illuminate\Support\Facades\Route;
 
@@ -41,6 +42,14 @@ Route::get('employees/hire-hours/export/csv', [EmployeeWorkflowController::class
     ->name('api.v1.employees.hire-hours.export')->middleware(['throttle:service-secret', 'throttle:api-export', 'auth.secret.key']);
 
 Route::get('employees/hiring-temp-bernard/export/csv', [EmployeeWorkflowController::class, 'exportHiringTempBernard'])->name('api.v1.employees.hiring-temp-bernard.export')->middleware(['throttle:service-secret', 'throttle:api-export', 'auth.secret.key']);
+
+// Hiring and separation requests, one row each. Optional: store_number, from,
+// to (the range of days the requests were made).
+Route::get('hiring-requests/export/csv', [WorkflowRequestExportController::class, 'hiring'])
+    ->name('api.v1.hiring-requests.export')->middleware(['throttle:service-secret', 'throttle:api-export', 'auth.secret.key']);
+
+Route::get('separation-requests/export/csv', [WorkflowRequestExportController::class, 'separation'])
+    ->name('api.v1.separation-requests.export')->middleware(['throttle:service-secret', 'throttle:api-export', 'auth.secret.key']);
 
 // The report dataset contract, the same in every service: the catalog, and one
 // literal query route per dataset (never a {key} parameter), so each dataset
