@@ -51,6 +51,10 @@ Route::get('hiring-requests/export/csv', [WorkflowRequestExportController::class
 Route::get('separation-requests/export/csv', [WorkflowRequestExportController::class, 'separation'])
     ->name('api.v1.separation-requests.export')->middleware(['throttle:service-secret', 'throttle:api-export', 'auth.secret.key']);
 
+// Service-to-service: final labor % of every store per Tue–Mon week, for Data's store score.
+Route::get('v1/labor/weekly', [LaborController::class, 'weekly'])
+    ->name('api.v1.labor.weekly')->middleware(['throttle:service-secret', 'throttle:api-export', 'auth.secret.key']);
+
 // The report dataset contract, the same in every service: the catalog, and one
 // literal query route per dataset (never a {key} parameter), so each dataset
 // has its own pizzasys auth rule. At the API root, outside v1. The body's

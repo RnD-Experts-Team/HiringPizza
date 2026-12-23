@@ -173,6 +173,43 @@ class LaborReportService
         ];
     }
 
+    /**
+     * Final labor % of every store for each Tue–Mon week overlapping the range:
+     * the figure Dashboard V1 puts in the store score (the week's average labor
+     * metric, or the payroll sheet's % for a store-week without metrics).
+     * Everyone counts at the store they are at on that week's own Monday.
+     *
+     * @return array<string, array<string, float>> store number → week_start → percent; a store-week without labor is absent
+     */
+    public function weeklyFinalLabor(string $startDate, string $endDate): array
+    {
+        $this->loadColumns();
+
+        $weeks = [];
+        for ($start = $this->isoBusinessWeek(CarbonImmutable::parse($startDate))[0]; $start->toDateString() <= $endDate; $start = $start->addWeek()) {
+            $weeks[] = $this->isoBusinessWeek($start);
+        }
+
+        $stores = Store::query()->orderBy('store_number')->pluck('store_number', 'id');
+        $storeIds = $stores->keys()->all();
+        $windows = array_map(fn (array $week, int $i) => $this->window($i, $week[0], $week[1], $week[1]), $weeks, array_keys($weeks));
+        $rows = $this->metricStats($storeIds, $windows, $this->resolveColumnIds(['labor']));
+
+        $labor = [];
+        foreach ($this->payrollWeeks($storeIds, $weeks, $rows->groupBy('idx')) as $week) {
+            if ($week['labor_percent'] !== null) {
+                $labor[$stores[$week['store_id']]][$weeks[$week['idx']][0]->toDateString()] = round($week['labor_percent'], 2);
+            }
+        }
+        foreach ($rows as $row) {
+            if ($row->avg_value !== null) {
+                $labor[$stores[$row->store_id]][$weeks[$row->idx][0]->toDateString()] = round((float) $row->avg_value * 100, 2);
+            }
+        }
+
+        return $labor;
+    }
+
     // -------------------------------------------------------------------------
     // Assembly
     // -------------------------------------------------------------------------

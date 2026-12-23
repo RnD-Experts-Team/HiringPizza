@@ -72,6 +72,24 @@ class LaborController extends Controller
     }
 
     /**
+     * Service-to-service (auth.secret.key): final labor % of every store for each
+     * Tue–Mon week overlapping start_date..end_date, for Data's store score.
+     */
+    public function weekly(Request $request): JsonResponse
+    {
+        $request->headers->set('Accept', 'application/json');
+
+        $validated = $request->validate([
+            'start_date' => ['required', 'date_format:Y-m-d'],
+            'end_date' => ['required', 'date_format:Y-m-d', 'after_or_equal:start_date'],
+        ]);
+
+        return response()->json([
+            'by_store' => (object) $this->laborReportService->weeklyFinalLabor($validated['start_date'], $validated['end_date']),
+        ]);
+    }
+
+    /**
      * stores[] (store numbers, or stores[]=all), start_date and end_date.
      *
      * @return array{0: \Illuminate\Support\Collection<int, Store>, 1: array<string, mixed>}
