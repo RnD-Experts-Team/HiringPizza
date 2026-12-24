@@ -68,6 +68,13 @@ class WeeklyFinalLaborTest extends TestCase
         $this->get('/api/v1/labor/weekly', ['X-Secret-Key' => 'test-secret'])->assertStatus(422);
     }
 
+    public function test_data_can_read_several_ranges_in_a_minute(): void
+    {
+        for ($i = 0; $i < 8; $i++) {
+            $this->read('2026-11-10', '2026-11-16')->assertOk();
+        }
+    }
+
     private function read(string $from, string $to): TestResponse
     {
         return $this->getJson("/api/v1/labor/weekly?start_date={$from}&end_date={$to}", ['X-Secret-Key' => 'test-secret']);
