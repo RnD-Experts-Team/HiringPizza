@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Enums\HiringDecision;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -43,5 +44,31 @@ class HiringRequest extends Model
     public function decisions(): HasMany
     {
         return $this->hasMany(HiringRequestDecision::class);
+    }
+
+    public function latestDecision(): ?HiringRequestDecision
+    {
+        return $this->decisions->sortBy([['created_at', 'desc'], ['id', 'desc']])->first();
+    }
+
+    /** Everyone hired for this request, across all its decisions. */
+    public function totalHired(): int
+    {
+        return (int) $this->decisions->sum('number_hired');
+    }
+
+    /**
+     * rejected, completed (a decision finished it) or pending. A partly hired
+     * request is still pending. HiringRequestsDataset has the same rule in SQL.
+     */
+    public function workflowStatus(): string
+    {
+        if ($this->decisions->contains('decision', HiringDecision::Rejected)) {
+            return 'rejected';
+        }
+
+        return $this->decisions->contains(fn (HiringRequestDecision $decision) => $decision->completed_at !== null)
+            ? 'completed'
+            : 'pending';
     }
 }

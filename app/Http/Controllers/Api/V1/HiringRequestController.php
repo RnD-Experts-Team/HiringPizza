@@ -18,7 +18,7 @@ class HiringRequestController extends Controller
 
     /**
      * Create a new hiring request
-     * Specifies how many employees are needed, desired start date, any pre-existing candidates,
+     * Specifies how many employees are needed, any pre-existing candidates,
      * and detailed position requirements (shift types, availability, notes)
      */
     public function store(HiringRequestStoreRequest $request, string $storeNumber): JsonResponse
@@ -30,9 +30,9 @@ class HiringRequestController extends Controller
     }
 
     /**
-     * Complete a hiring request by specifying which employees were hired
-     * Once submitted, the hiring request is considered finished with completion_date recorded
-     * All hired employees must already exist in the system
+     * Record hired employees (who must already exist in the system), reject the
+     * request with a reason, or close it early. It stays open until everyone
+     * needed is hired; a finished request takes no more decisions.
      */
     public function decide(HiringRequestDecisionRequest $request, string $storeNumber, HiringRequest $hiringRequest): JsonResponse
     {

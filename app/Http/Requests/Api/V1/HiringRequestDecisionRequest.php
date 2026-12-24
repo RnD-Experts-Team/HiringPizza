@@ -2,7 +2,9 @@
 
 namespace App\Http\Requests\Api\V1;
 
+use App\Enums\HiringDecision;
 use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Validation\Rule;
 use Illuminate\Validation\Validator;
 
 class HiringRequestDecisionRequest extends FormRequest
@@ -15,9 +17,19 @@ class HiringRequestDecisionRequest extends FormRequest
     public function rules(): array
     {
         return [
-            'number_hired' => ['required', 'integer', 'min:1'],
-            'employee_ids' => ['required', 'array', 'min:1'],
-            'employee_ids.*' => ['required', 'integer', 'exists:employees,id', 'distinct'],
+            'decision' => ['required', Rule::enum(HiringDecision::class)],
+            'notes' => ['nullable', 'required_if:decision,rejected', 'string', 'max:2000'],
+
+            'number_hired' => ['exclude_unless:decision,hired', 'required', 'integer', 'min:1'],
+            'employee_ids' => ['exclude_unless:decision,hired', 'required', 'array', 'min:1'],
+            'employee_ids.*' => ['exclude_unless:decision,hired', 'required', 'integer', 'exists:employees,id', 'distinct'],
+        ];
+    }
+
+    public function messages(): array
+    {
+        return [
+            'notes.required_if' => 'A reason is required to reject a hiring request.',
         ];
     }
 
@@ -34,6 +46,8 @@ class HiringRequestDecisionRequest extends FormRequest
         }
 
         $this->merge([
+            // Callers that predate reject/close send no decision: they are hiring.
+            'decision' => $this->input('decision') ?? HiringDecision::Hired->value,
             'number_hired' => is_numeric($this->input('number_hired'))
                 ? (int) $this->input('number_hired')
                 : $this->input('number_hired'),
@@ -44,6 +58,10 @@ class HiringRequestDecisionRequest extends FormRequest
     public function withValidator(Validator $validator): void
     {
         $validator->after(function (Validator $validator): void {
+            if ($this->input('decision') !== HiringDecision::Hired->value) {
+                return;
+            }
+
             $numberHired = (int) $this->input('number_hired');
             $employeeIds = (array) $this->input('employee_ids', []);
 
