@@ -2,7 +2,9 @@
 
 namespace App\Services;
 
+use App\Enums\HiringDecision;
 use App\Models\HiringRequest;
+use App\Models\HiringRequestDecision;
 use App\Models\SeparationRequest;
 use App\Models\Store;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
@@ -244,10 +246,7 @@ class WorkflowRequestQueryService
 
     private function mapHiringRow(HiringRequest $request): array
     {
-        $latestDecision = $request->decisions
-            ->sortByDesc('created_at')
-            ->values()
-            ->first();
+        $totalHired = $request->totalHired();
 
         return [
             'id' => $request->id,
@@ -255,8 +254,11 @@ class WorkflowRequestQueryService
             'store_id' => $request->store_id,
             'requested_by_user_id' => $request->user_id,
             'requested_at' => $request->created_at,
-            'workflow_status' => $latestDecision ? 'completed' : 'pending',
-            'latest_decision' => $this->mapLatestHiringDecision($latestDecision),
+            'workflow_status' => $request->workflowStatus(),
+            'employees_needed' => $request->employees_needed,
+            'total_hired' => $totalHired,
+            'remaining' => max($request->employees_needed - $totalHired, 0),
+            'latest_decision' => $this->mapLatestHiringDecision($request->latestDecision()),
             'separation_request' => null,
             'hiring_request' => $request,
         ];
@@ -278,7 +280,7 @@ class WorkflowRequestQueryService
         ];
     }
 
-    private function mapLatestHiringDecision(mixed $decision): ?array
+    private function mapLatestHiringDecision(?HiringRequestDecision $decision): ?array
     {
         if (!$decision) {
             return null;
@@ -286,7 +288,13 @@ class WorkflowRequestQueryService
 
         return [
             'id' => $decision->id,
-            'decision' => 'completed',
+            // rejected, completed (it finished the request) or hired (more still needed).
+            'decision' => match (true) {
+                $decision->decision === HiringDecision::Rejected => 'rejected',
+                $decision->completed_at !== null => 'completed',
+                default => 'hired',
+            },
+            'notes' => $decision->notes,
             'decided_by_user_id' => $decision->user_id,
             'decided_at' => $decision->created_at,
             'completed_at' => $decision->completed_at,
