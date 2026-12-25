@@ -48,7 +48,7 @@ class SeparationRequestStoreRequest extends FormRequest
             ],
             'resignation_reason_details' => ['required_if:resignation_reason,other', 'nullable', 'string', 'max:1000'],
             'attachments' => ['sometimes', 'array'],
-            'attachments.*' => ['file', 'max:20480', 'mimes:pdf,jpg,jpeg,png,doc,docx'],
+            'attachments.*' => ['file', 'max:20480', 'mimes:pdf,jpg,jpeg,png,doc,docx,zip'],
             'additional_notes' => ['nullable', 'string', 'max:2000'],
         ];
     }
