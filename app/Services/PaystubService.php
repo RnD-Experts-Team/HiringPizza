@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Enums\EmployeeStatus;
 use App\Models\Employee;
 use App\Models\EmployeeMetric;
+use App\Models\EmployeeMetricValue;
 use App\Models\Store;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
@@ -104,14 +105,14 @@ class PaystubService
     private function build(Employee $employee, EmployeeMetric $metric): array
     {
         $values = $metric->values->keyBy(fn ($value) => $value->column->key);
-        $number = fn (string $key): float => (float) ($values->get($key)?->value_numeric ?? 0);
+        $number = fn (string $key): float => $this->numeric($values->get($key)) ?? 0.0;
         $position = $values->get('position')?->value;
 
         $totalHours = $number('total_hours');
         $regularHours = min($totalHours, self::REGULAR_HOURS);
         $overtimeHours = max($totalHours - self::REGULAR_HOURS, 0);
         $basePay = $number('base_pay');
-        $overtimeRate = $this->overtimeRate($position, $values->get('final_score')?->value_numeric);
+        $overtimeRate = $this->overtimeRate($position, $this->numeric($values->get('final_score')));
         // The "Performance Bonus" metric is a rate per hour, not an amount.
         $performanceRate = $number('performance_bonus');
         $performanceScore = $number('performance_score');
@@ -140,7 +141,7 @@ class PaystubService
         $gross = array_sum($earnings);
         $totalDeductions = array_sum($deductions);
         // No tax yet is not zero tax: without it there is no net pay to show.
-        $tax = $values->get('total_tax')?->value_numeric;
+        $tax = $this->numeric($values->get('total_tax'));
         $weekStart = CarbonImmutable::parse($metric->metric_date);
 
         return [
@@ -160,18 +161,30 @@ class PaystubService
             'performance_score' => round($performanceScore, 4),
             'earnings' => array_map(fn (float $amount) => round($amount, 2), $earnings),
             'gross_pay' => round($gross, 2),
-            'total_tax' => $tax === null ? null : round((float) $tax, 2),
+            'total_tax' => $tax === null ? null : round($tax, 2),
             'deductions' => array_map(fn (float $amount) => round($amount, 2), $deductions),
             'total_deductions' => round($totalDeductions, 2),
-            'net_pay' => $tax === null ? null : round($gross - (float) $tax - $totalDeductions, 2),
+            'net_pay' => $tax === null ? null : round($gross - $tax - $totalDeductions, 2),
         ];
     }
 
-    private function overtimeRate(?string $position, mixed $finalScore): float
+    /** The import keeps a percentage as text only: "90.00%" has no numeric value and is read here as 0.9. */
+    private function numeric(?EmployeeMetricValue $value): ?float
+    {
+        if ($value?->value_numeric !== null) {
+            return (float) $value->value_numeric;
+        }
+
+        $percent = str_replace([',', ' '], '', (string) $value?->value);
+
+        return str_ends_with($percent, '%') && is_numeric(rtrim($percent, '%')) ? (float) rtrim($percent, '%') / 100 : null;
+    }
+
+    private function overtimeRate(?string $position, ?float $finalScore): float
     {
         foreach (self::FINAL_SCORE_RATE_POSITIONS as $title) {
             if ($finalScore !== null && stripos((string) $position, $title) !== false) {
-                return (float) $finalScore;
+                return $finalScore;
             }
         }
 
