@@ -2,8 +2,8 @@
 
 namespace App\Services;
 
+use App\Enums\HiringDecision;
 use App\Jobs\PublishOutboxEventJob;
-use App\Models\Employee;
 use App\Models\HiringRequest;
 use App\Models\HiringRequestCandidate;
 use App\Models\HiringRequestDecision;
@@ -13,6 +13,7 @@ use App\Services\HiringEvents\HiringEventFactory;
 use App\Services\HiringEvents\HiringOutboxService;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 
 class HiringRequestWorkflowService
 {
@@ -28,7 +29,6 @@ class HiringRequestWorkflowService
                 'store_id' => $store->id,
                 'user_id' => Auth::id(),
                 'employees_needed' => $data['employees_needed'],
-                'desired_start_date' => $data['desired_start_date'],
                 'final_notes' => $data['final_notes'] ?? null,
             ]);
 
@@ -61,37 +61,78 @@ class HiringRequestWorkflowService
         });
     }
 
+    /**
+     * @param  array{decision: string, notes?: ?string, number_hired?: int, employee_ids?: array<int, int>}  $data
+     */
     public function makeDecision(HiringRequest $hiringRequest, array $data): HiringRequestDecision
     {
         return DB::transaction(function () use ($hiringRequest, $data) {
-            // Verify all employee IDs exist and are distinct
-            $employees = Employee::query()
-                ->whereIn('id', $data['employee_ids'])
-                ->get();
+            // Locked so two people deciding at once cannot hire more than needed.
+            $hiringRequest = HiringRequest::query()->lockForUpdate()->findOrFail($hiringRequest->id);
+            $hiringRequest->load('decisions.employees');
 
-            if ($employees->count() !== count($data['employee_ids'])) {
-                throw new \InvalidArgumentException('One or more employee IDs do not exist');
-            }
+            $type = HiringDecision::from($data['decision']);
+            $employeeIds = $type === HiringDecision::Hired ? $data['employee_ids'] : [];
+
+            $this->assertDecisionAllowed($hiringRequest, $type, $employeeIds);
+
+            $totalHired = $hiringRequest->totalHired() + count($employeeIds);
+            $finished = $type !== HiringDecision::Hired || $totalHired >= $hiringRequest->employees_needed;
 
             $decision = HiringRequestDecision::query()->create([
                 'hiring_request_id' => $hiringRequest->id,
                 'user_id' => Auth::id(),
-                'number_hired' => $data['number_hired'],
-                'completed_at' => now(),
+                'decision' => $type,
+                'number_hired' => count($employeeIds),
+                'notes' => $data['notes'] ?? null,
+                'completed_at' => $finished ? now() : null,
             ]);
 
-            // Link hired employees to this decision
-            foreach ($employees as $employee) {
-                $decision->employees()->create([
-                    'employee_id' => $employee->id,
-                ]);
+            foreach ($employeeIds as $employeeId) {
+                $decision->employees()->create(['employee_id' => $employeeId]);
             }
 
-
-            $this->sendDecisionNotification($hiringRequest);
+            $this->sendDecisionNotification($hiringRequest, $decision, $totalHired);
 
             return $decision->load('employees.employee');
         });
+    }
+
+    /**
+     * @param  array<int, int>  $employeeIds
+     */
+    private function assertDecisionAllowed(HiringRequest $hiringRequest, HiringDecision $type, array $employeeIds): void
+    {
+        $fail = fn (string $field, string $message) => throw ValidationException::withMessages([$field => $message]);
+
+        $status = $hiringRequest->workflowStatus();
+        if ($status !== 'pending') {
+            $fail('decision', "This hiring request is already {$status}.");
+        }
+
+        $hired = $hiringRequest->totalHired();
+
+        if ($type === HiringDecision::Rejected && $hired > 0) {
+            $fail('decision', 'Employees were already hired for this request. Close it instead of rejecting it.');
+        }
+
+        if ($type === HiringDecision::Closed && $hired === 0) {
+            $fail('decision', 'No one was hired for this request. Reject it instead of closing it.');
+        }
+
+        if ($type !== HiringDecision::Hired) {
+            return;
+        }
+
+        $remaining = $hiringRequest->employees_needed - $hired;
+        if (count($employeeIds) > $remaining) {
+            $fail('employee_ids', "Only {$remaining} more employee(s) needed for this request.");
+        }
+
+        $alreadyHired = $hiringRequest->decisions->flatMap->employees->pluck('employee_id');
+        if ($alreadyHired->intersect($employeeIds)->isNotEmpty()) {
+            $fail('employee_ids', 'One or more employees were already hired for this request.');
+        }
     }
 
     private function sendCreatedNotification(Store $store, HiringRequest $request): void
@@ -109,9 +150,17 @@ class HiringRequestWorkflowService
         ]);
     }
 
-    private function sendDecisionNotification(HiringRequest $request): void
+    private function sendDecisionNotification(HiringRequest $request, HiringRequestDecision $decision, int $totalHired): void
     {
         $storeNumber = $request->store()->value('store_number');
+        $progress = "{$totalHired} of {$request->employees_needed} hired";
+
+        $body = match ($decision->decision) {
+            HiringDecision::Hired => "{$progress} for hiring request #{$request->id} for Store {$storeNumber}.",
+            HiringDecision::Rejected => "Hiring request #{$request->id} for Store {$storeNumber} was rejected: {$decision->notes}",
+            HiringDecision::Closed => "Hiring request #{$request->id} for Store {$storeNumber} was closed with {$progress}."
+                . (filled($decision->notes) ? " {$decision->notes}" : ''),
+        };
 
         $this->recordEvent('notifications.v1.notification.role.send', [
             'channels' => ['web'],
@@ -120,7 +169,7 @@ class HiringRequestWorkflowService
             'payload'  => [
                 'type'       => 'hiring_request_decided',
                 'title'      => 'Hiring request decision made',
-                'body'       => "A decision has been made on hiring request #{$request->id} for Store {$storeNumber}.",
+                'body'       => $body,
                 'action_url' => "/hiring/store/{$storeNumber}/hiring-requests/{$request->id}",
             ],
         ]);

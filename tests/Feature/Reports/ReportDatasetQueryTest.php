@@ -502,7 +502,7 @@ class ReportDatasetQueryTest extends TestCase
         foreach ([[1, 'AM'], [1, 'PM'], [2, 'OP'], [3, 'AM']] as [$requestId, $shift]) {
             DB::table('hiring_request_positions')->insert(['hiring_request_id' => $requestId, 'shift_type' => $shift, 'availability_type' => 'weekday', 'notes' => 'n', 'created_at' => $now, 'updated_at' => $now]);
         }
-        DB::table('hiring_request_decisions')->insert(['hiring_request_id' => 1, 'user_id' => 9, 'number_hired' => 2, 'created_at' => $now, 'updated_at' => $now]);
+        DB::table('hiring_request_decisions')->insert(['hiring_request_id' => 1, 'user_id' => 9, 'number_hired' => 2, 'completed_at' => $now, 'created_at' => $now, 'updated_at' => $now]);
 
         $separation = fn (int $id, int $store, int $employee, string $type, array $reason, string $day) => DB::table('separation_requests')->insert([
             'id' => $id, 'store_id' => $store, 'user_id' => 9, 'employee_id' => $employee, 'separation_type' => $type,

@@ -15,8 +15,9 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
 /**
  * CSV exports of the hiring and separation requests: one row per request,
  * newest first. Every filter is optional; $storeNumber is the request's store,
- * $from / $to bound the day the request was made (inclusive). Status and the
- * decision columns come from the latest decision, as in the requests list.
+ * $from / $to bound the day the request was made (inclusive). The decision
+ * columns come from the latest decision, as in the requests list, except that a
+ * hiring request counts and names everyone hired across all its decisions.
  */
 class WorkflowRequestExportService
 {
@@ -43,8 +44,9 @@ class WorkflowRequestExportService
             'Completed At',
             'Number Hired',
             'Hired Employees',
+            'Decision Notes',
         ], $query, function (HiringRequest $request): array {
-            $decision = $this->latestDecision($request->decisions);
+            $decision = $request->latestDecision();
 
             return [
                 $request->id,
@@ -62,12 +64,13 @@ class WorkflowRequestExportService
                     ->map(fn ($candidate) => implode(' | ', array_filter([$candidate->name, $candidate->phone, $candidate->email])))
                     ->implode('; '),
                 $request->final_notes,
-                $decision ? 'completed' : 'pending',
+                $request->workflowStatus(),
                 $this->userName($decision?->user),
                 $decision?->created_at?->toDateTimeString(),
                 $decision?->completed_at?->toDateTimeString(),
-                $decision?->number_hired,
-                $decision?->employees->map(fn ($hired) => $this->employeeName($hired->employee))->filter()->implode('; '),
+                $decision ? $request->totalHired() : null,
+                $request->decisions->flatMap->employees->map(fn ($hired) => $this->employeeName($hired->employee))->filter()->implode('; '),
+                $decision?->notes,
             ];
         });
     }

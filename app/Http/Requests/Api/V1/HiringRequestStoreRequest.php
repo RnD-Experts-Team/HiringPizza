@@ -19,7 +19,6 @@ class HiringRequestStoreRequest extends FormRequest
 
         return [
             'employees_needed' => ['required', 'integer', 'min:1'],
-            'desired_start_date' => ['required', 'date', 'after_or_equal:today'],
             'final_notes' => ['nullable', 'string', 'max:2000'],
 
             'candidates' => ['sometimes', 'array', "max:{$totalNeeded}"],
@@ -38,6 +37,8 @@ class HiringRequestStoreRequest extends FormRequest
                 }
             ],
             'positions.*.shift_type' => ['required', Rule::in(['AM', 'PM', 'OP'])],
+            // open_availability is retired, but the live dashboard still sends it by default:
+            // refuse it here once the new dashboard is released.
             'positions.*.availability_type' => ['required', Rule::in(['weekday', 'weekend', 'open_availability'])],
             'positions.*.notes' => ['required', 'string', 'max:1000'],
         ];

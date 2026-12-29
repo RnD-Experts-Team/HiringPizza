@@ -39,7 +39,7 @@ class WorkflowRequestExportTest extends TestCase
         $this->insert('hiring_requests', ['id' => 2, 'store_id' => 2, 'user_id' => 1, 'employees_needed' => 1, 'desired_start_date' => '2026-05-01'], '2026-04-10 09:00:00');
         $this->insert('hiring_request_candidates', ['hiring_request_id' => 1, 'name' => 'Cal', 'phone' => '+1 555-0100', 'email' => 'cal@example.com']);
         $this->insert('hiring_request_positions', ['hiring_request_id' => 1, 'shift_type' => 'AM', 'availability_type' => 'weekday', 'notes' => 'opener']);
-        $this->insert('hiring_request_decisions', ['id' => 1, 'hiring_request_id' => 1, 'user_id' => 1, 'number_hired' => 1], '2026-02-20 10:00:00');
+        $this->insert('hiring_request_decisions', ['id' => 1, 'hiring_request_id' => 1, 'user_id' => 1, 'number_hired' => 1, 'completed_at' => '2026-02-20 10:00:00'], '2026-02-20 10:00:00');
         $this->insert('hiring_request_decision_employees', ['hiring_request_decision_id' => 1, 'employee_id' => 1]);
 
         $this->insert('separation_requests', [

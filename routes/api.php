@@ -4,6 +4,7 @@ use App\Http\Controllers\Api\ReportDatasetController;
 use App\Http\Controllers\Api\V1\EmployeeWorkflowController;
 use App\Http\Controllers\Api\V1\EmployeeMetricController;
 use App\Http\Controllers\Api\V1\LaborController;
+use App\Http\Controllers\Api\V1\PaystubController;
 use App\Http\Controllers\Api\V1\ReferenceCatalogController;
 use App\Http\Controllers\Api\V1\SeparationRequestController;
 use App\Http\Controllers\Api\V1\HiringRequestController;
@@ -133,6 +134,19 @@ Route::prefix('v1')->middleware(['throttle:api', 'auth.token.store'])->group(fun
             Route::patch('employees/{employee}/status', [EmployeeWorkflowController::class, 'changeStatus'])
                 ->name('api.v1.stores.employees.change-status');
 
+
+            // Weekly paystubs from the employee metrics: the list, one PDF, and a
+            // zip of every active employee's PDF. ?week=YYYY-MM-DD&lang=en|es|ar
+            Route::get('paystubs', [PaystubController::class, 'index'])
+                ->name('api.v1.stores.paystubs.index');
+
+            Route::get('paystubs/zip', [PaystubController::class, 'zip'])
+                ->middleware('throttle:api-heavy')
+                ->name('api.v1.stores.paystubs.zip');
+
+            Route::get('paystubs/{employee}/pdf', [PaystubController::class, 'pdf'])
+                ->whereNumber('employee')
+                ->name('api.v1.stores.paystubs.pdf');
 
             // Separation Request Workflow
             Route::get('requests', [WorkflowRequestController::class, 'index'])
