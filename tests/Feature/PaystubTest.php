@@ -100,6 +100,21 @@ class PaystubTest extends TestCase
         $this->assertNull($bob['net_pay']);
     }
 
+    public function test_a_score_imported_as_a_percentage_pays_the_bonus(): void
+    {
+        $this->metrics(1, '2026-12-22', [
+            'position' => 'Assistant Manager - AT', 'total_hours' => 64.55, 'base_pay' => 13.5, 'performance_bonus' => 2,
+            'performance_score' => '100%', 'total_tips' => 65.15, 'money_owed' => 5.36, 'tax_allowans' => 124, 'total_tax' => 200.09,
+        ]);
+
+        $stub = collect($this->getJson(self::URL.'?week=2026-12-22', $this->headers())->assertOk()->json('paystubs'))->firstWhere('employee_id', 1);
+
+        $this->assertEquals(1, $stub['performance_score']);
+        $this->assertEquals(153.65, $stub['earnings']['performance']);
+        $this->assertEquals(1385.3, $stub['gross_pay']);
+        $this->assertEquals(1185.21, $stub['net_pay']);
+    }
+
     public function test_only_the_stores_active_employees_are_listed(): void
     {
         $response = $this->getJson(self::URL.'?week='.self::WEEK, $this->headers())->assertOk();
