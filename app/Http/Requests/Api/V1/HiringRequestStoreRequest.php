@@ -37,8 +37,9 @@ class HiringRequestStoreRequest extends FormRequest
                 }
             ],
             'positions.*.shift_type' => ['required', Rule::in(['AM', 'PM', 'OP'])],
-            // open_availability is retired: only requests made before still have it.
-            'positions.*.availability_type' => ['required', Rule::in(['weekday', 'weekend'])],
+            // open_availability is retired, but the live dashboard still sends it by default:
+            // refuse it here once the new dashboard is released.
+            'positions.*.availability_type' => ['required', Rule::in(['weekday', 'weekend', 'open_availability'])],
             'positions.*.notes' => ['required', 'string', 'max:1000'],
         ];
     }

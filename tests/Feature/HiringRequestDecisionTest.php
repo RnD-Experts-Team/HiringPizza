@@ -99,10 +99,10 @@ class HiringRequestDecisionTest extends TestCase
         $this->assertNull(HiringRequest::query()->latest('id')->first()->desired_start_date);
     }
 
-    public function test_open_availability_is_refused_on_new_requests_but_old_ones_still_load(): void
+    public function test_open_availability_is_still_taken_from_the_live_dashboard(): void
     {
         $this->postJson(self::URL, $this->createBody('open_availability'), $this->headers())
-            ->assertUnprocessable()->assertJsonValidationErrors('positions.0.availability_type');
+            ->assertCreated();
 
         $this->insert('hiring_request_positions', ['hiring_request_id' => 1, 'shift_type' => 'AM', 'availability_type' => 'open_availability', 'notes' => 'old']);
         $this->assertSame('open_availability', $this->row()['hiring_request']['positions'][0]['availability_type']);
