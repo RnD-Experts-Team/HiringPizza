@@ -26,6 +26,7 @@
     .text { text-align: {{ $start }}; }
     .num { text-align: {{ $end }}; }
     .total td { font-weight: bold; background-color: #fff4d1; border-bottom: none; }
+    .net-line td { font-weight: bold; font-size: 11pt; background-color: #ffe08a; padding: 5pt 6pt; border-bottom: none; }
     .gap { height: 7pt; }
     .result { background-color: #fff4d1; text-align: center; padding: 6pt; width: 50%; }
     .net { background-color: #ffe08a; text-align: center; padding: 6pt; width: 50%; }
@@ -162,3 +163,17 @@
     </tr>
 </table>
 @endif
+
+<div class="gap"></div>
+<table class="lines">
+    <tr class="net-line">
+        <td class="text" width="60%">{{ $t('net_pay') }}</td>
+        <td class="num" width="40%">
+            @if ($stub['net_pay'] === null)
+                <span class="pending">{{ $t('tax_pending') }}</span>
+            @else
+                {{ $money($stub['net_pay']) }}
+            @endif
+        </td>
+    </tr>
+</table>

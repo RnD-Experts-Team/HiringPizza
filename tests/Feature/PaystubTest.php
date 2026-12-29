@@ -142,7 +142,8 @@ class PaystubTest extends TestCase
         $print = fn (array $stub) => $this->view('paystubs.pdf', ['stub' => $stub, 'language' => 'en', 'company' => 'X']);
 
         $print($ann)->assertSee('Performance bonus')->assertSee('Company support')->assertDontSee('non-taxed')
-            ->assertSee('Total taxes')->assertSee('Car loan')->assertSee('Total deductions');
+            ->assertSee('Total taxes')->assertSee('Car loan')->assertSee('Total deductions')
+            ->assertSeeInOrder(['Total', '$1,137.92', 'Total taxes', 'Total deductions', 'Net pay', '$873.04']);
         $print(array_replace_recursive($ann, ['deductions' => ['car_loan' => 0]]))->assertSee('Rent')->assertDontSee('Car loan');
         // Taxes not entered yet stay marked; zero taxes and zero deductions go with their sections.
         $print($bob)->assertSee('Regular hours')->assertDontSee('Performance bonus')->assertDontSee('Tips')
