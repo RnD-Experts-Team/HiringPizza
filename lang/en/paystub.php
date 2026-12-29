@@ -25,7 +25,7 @@ return [
     'positive' => 'Rewards',
     'labor_profit' => 'Labor profit share',
     'bread_profit' => 'Crazy Bread profit',
-    'company_support' => 'Company support (non-taxed)',
+    'company_support' => 'Company support',
     'total' => 'Total',
     'taxes' => 'Taxes',
     'total_tax' => 'Total taxes',

@@ -136,6 +136,20 @@ class PaystubTest extends TestCase
         $this->getJson(self::URL.'/1/pdf?week='.self::WEEK.'&lang=fr', $this->headers())->assertUnprocessable();
     }
 
+    public function test_the_printed_paystub_leaves_out_what_is_zero(): void
+    {
+        [$ann, $bob] = $this->getJson(self::URL, $this->headers())->assertOk()->json('paystubs');
+        $print = fn (array $stub) => $this->view('paystubs.pdf', ['stub' => $stub, 'language' => 'en', 'company' => 'X']);
+
+        $print($ann)->assertSee('Performance bonus')->assertSee('Company support')->assertDontSee('non-taxed')
+            ->assertSee('Total taxes')->assertSee('Car loan')->assertSee('Total deductions');
+        $print(array_replace_recursive($ann, ['deductions' => ['car_loan' => 0]]))->assertSee('Rent')->assertDontSee('Car loan');
+        // Taxes not entered yet stay marked; zero taxes and zero deductions go with their sections.
+        $print($bob)->assertSee('Regular hours')->assertDontSee('Performance bonus')->assertDontSee('Tips')
+            ->assertSee('Taxes not entered yet')->assertDontSee('Deductions')->assertDontSee('Total deductions');
+        $print([...$bob, 'total_tax' => 0, 'net_pay' => 590])->assertDontSee('Total taxes')->assertDontSee('$0.00');
+    }
+
     public function test_the_zip_holds_one_pdf_per_active_employee(): void
     {
         $response = $this->get(self::URL.'/zip?week='.self::WEEK.'&lang=es', $this->headers())

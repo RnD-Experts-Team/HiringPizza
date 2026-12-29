@@ -9,7 +9,9 @@
     $period = $ltr($day($stub['week_start']).' - '.$day($stub['week_end']));
     $start = $language === 'ar' ? 'right' : 'left';
     $end = $language === 'ar' ? 'left' : 'right';
+    // Only what is not zero is printed.
     $earnings = $stub['earnings'];
+    $deductions = array_filter($stub['deductions'], fn ($amount) => $amount != 0);
 @endphp
 <style>
     body { font-size: 10pt; color: #1f2430; }
@@ -86,25 +88,32 @@
         <th class="num" width="28%">{{ $t('rate') }}</th>
         <th class="num" width="18%">{{ $t('amount') }}</th>
     </tr>
+    @if ($earnings['regular'] != 0)
     <tr>
         <td class="text">{{ $t('regular') }}</td>
         <td class="num">{{ $number($stub['regular_hours']) }}</td>
         <td class="num">{{ $money($stub['base_pay']) }}</td>
         <td class="num">{{ $money($earnings['regular']) }}</td>
     </tr>
+    @endif
+    @if ($earnings['overtime'] != 0)
     <tr>
         <td class="text">{{ $t('overtime') }}</td>
         <td class="num">{{ $number($stub['overtime_hours']) }}</td>
         <td class="num">{{ $ltr('$'.number_format($stub['base_pay'], 2).' × '.(float) $stub['overtime_rate']) }}</td>
         <td class="num">{{ $money($earnings['overtime']) }}</td>
     </tr>
+    @endif
+    @if ($earnings['performance'] != 0)
     <tr>
         <td class="text">{{ $t('performance') }} ({{ $t('score') }} {{ $ltr(round($stub['performance_score'] * 100, 2).'%') }})</td>
         <td class="num"></td>
         <td class="num">{{ $money($stub['performance_rate']) }}</td>
         <td class="num">{{ $money($earnings['performance']) }}</td>
     </tr>
+    @endif
     @foreach (['tips', 'money_owed', 'positive', 'labor_profit', 'bread_profit', 'company_support'] as $line)
+        @continue ($earnings[$line] == 0)
         <tr>
             <td class="text">{{ $t($line) }}</td>
             <td></td>
@@ -117,6 +126,8 @@
         <td class="num">{{ $money($stub['gross_pay']) }}</td>
     </tr>
 </table>
+{{-- Taxes not entered yet are null and stay, marked as pending. --}}
+@if ($stub['total_tax'] === null || $stub['total_tax'] != 0)
 <div class="gap"></div>
 
 <div class="section">{{ $t('taxes') }}</div>
@@ -132,11 +143,14 @@
         </td>
     </tr>
 </table>
+@endif
+
+@if ($deductions !== [])
 <div class="gap"></div>
 
 <div class="section">{{ $t('deductions') }}</div>
 <table class="lines">
-    @foreach ($stub['deductions'] as $line => $amount)
+    @foreach ($deductions as $line => $amount)
         <tr>
             <td class="text" width="60%">{{ $t($line) }}</td>
             <td class="num" width="40%">{{ $money($amount) }}</td>
@@ -147,3 +161,4 @@
         <td class="num">{{ $money($stub['total_deductions']) }}</td>
     </tr>
 </table>
+@endif

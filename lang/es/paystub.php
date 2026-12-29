@@ -25,7 +25,7 @@ return [
     'positive' => 'Recompensas',
     'labor_profit' => 'Participación en ganancias laborales',
     'bread_profit' => 'Ganancias de Crazy Bread',
-    'company_support' => 'Apoyo de la empresa (no gravable)',
+    'company_support' => 'Apoyo de la empresa',
     'total' => 'Total',
     'taxes' => 'Impuestos',
     'total_tax' => 'Total de impuestos',
